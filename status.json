@@ -1,6 +1,6 @@
 {
   "state": "offline",
   "candidate_url": "https://puzzles-studios-consent-reaches.trycloudflare.com",
-  "checked_at": "2026-12-01T05:14:17+00:00",
+  "checked_at": "2026-12-01T05:18:27+00:00",
   "check_scope": "public aurora-bridge health; not inference readiness"
 }
