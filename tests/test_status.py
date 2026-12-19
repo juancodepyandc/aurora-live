@@ -27,18 +27,47 @@ class Availability(unittest.TestCase):
         self.assertEqual(m.update(self.repo, checker=lambda u: u == URL), 'online')
         self.assertEqual((self.repo / 'tunnel.txt').read_text().strip(), URL)
 
-    def test_external_checkpoint_records_its_own_probe(self):
-        m.update(self.repo, checker=lambda _: True)
-        record = json.loads((self.repo / 'status.json').read_text())
-        # A local heartbeat within the coalescing window is preserved.
-        recent = (m.datetime.datetime.now(m.datetime.timezone.utc)
-                  - m.datetime.timedelta(seconds=30)).isoformat(timespec='seconds')
-        record['checked_at'] = recent
-        (self.repo / 'status.json').write_text(json.dumps(record))
-        m.update(self.repo, checker=lambda _: True)
-        self.assertEqual(json.loads((self.repo / 'status.json').read_text())['checked_at'], recent)
-        m.update(self.repo, checker=lambda _: True, checkpoint=True)
-        self.assertNotEqual(json.loads((self.repo / 'status.json').read_text())['checked_at'], recent)
+    def test_scheduled_probe_with_same_state_keeps_all_published_files(self):
+        real_datetime = m.datetime.datetime
+        original = real_datetime(2026, 12, 19, 9, tzinfo=m.datetime.timezone.utc)
+        now = original
+        class Clock(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now if tz is not None else now.replace(tzinfo=None)
+
+        for available in (False, True):
+            with self.subTest(available=available), patch.object(m.datetime, 'datetime', Clock):
+                now = original
+                m.update(self.repo, url=URL, checker=lambda _: available, checkpoint=True)
+                paths = ['README.md', 'status.json', 'tunnel.txt']
+                before = {name: (self.repo / name).read_bytes() for name in paths}
+                now += m.datetime.timedelta(hours=6)
+                checker = MagicMock(return_value=available)
+                m.update(self.repo, checker=checker, checkpoint=True)
+                checker.assert_called_once_with(URL)
+                self.assertEqual({name: (self.repo / name).read_bytes() for name in paths}, before)
+
+    def test_scheduled_probe_publishes_outage_recovery_and_tunnel_renewal(self):
+        original = m.datetime.datetime(2026, 12, 19, 9, tzinfo=m.datetime.timezone.utc)
+        now = original
+        class Clock(m.datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now if tz is not None else now.replace(tzinfo=None)
+
+        new_url = 'https://renewed-aurora.trycloudflare.com'
+        checks = [(URL, True), (URL, False), (URL, True), (new_url, True)]
+        with patch.object(m.datetime, 'datetime', Clock):
+            for i, (url, available) in enumerate(checks):
+                now = original + m.datetime.timedelta(minutes=i)
+                state = 'online' if available else 'offline'
+                self.assertEqual(m.update(self.repo, url=url, checker=lambda _: available, checkpoint=True), state)
+                record = json.loads((self.repo / 'status.json').read_text())
+                self.assertEqual(record['state'], state)
+                self.assertEqual(record['candidate_url'], url)
+                self.assertEqual(record['checked_at'], now.isoformat(timespec='seconds'))
+                self.assertEqual((self.repo / 'tunnel.txt').read_text().strip(), url if available else '')
 
     def test_open_requires_verified_public_health(self):
         self.assertEqual(m.update(self.repo, 'open', URL, lambda _: False), 'offline')

@@ -43,8 +43,11 @@ def update(repo, mode='auto', url=None, checker=probe, checkpoint=False):
     stamp = now.isoformat(timespec='seconds')
     try:
         checked = datetime.datetime.fromisoformat(previous['checked_at'])
-        if (not checkpoint and previous.get('state') == state and previous.get('candidate_url') == url
-                and 0 <= (now - checked).total_seconds() < 240):
+        same_status = previous.get('state') == state and previous.get('candidate_url') == url
+        age = (now - checked).total_seconds()
+        # Scheduled probes publish only status or tunnel changes. The workflow run
+        # itself records that the probe happened, without adding an empty heartbeat.
+        if same_status and age >= 0 and (checkpoint or age < 240):
             stamp = previous['checked_at']
     except (KeyError, TypeError, ValueError):
         pass
@@ -53,7 +56,7 @@ def update(repo, mode='auto', url=None, checker=probe, checkpoint=False):
               'check_scope': 'public aurora-bridge health; not inference readiness'}
     block = (f'🟢 **En ligne** — [Ouvrir Aurora]({url})' if online else
              '🔴 **Hors ligne** — le serveur public ne répond pas ou a été arrêté.')
-    block += f'\n\n_Dernière vérification : {stamp}. État vérifié à cet instant, pas une garantie continue. '
+    block += f'\n\n_Dernier état publié : {stamp}. Un contrôle sans changement ne publie pas de mise à jour. '
     block += 'Contrôle GitHub prévu toutes les 5 minutes ; des retards sont possibles._'
     path = repo / 'README.md'
     source = path.read_text(encoding='utf-8')
@@ -72,6 +75,6 @@ if __name__ == '__main__':
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument('--mode', choices=['auto', 'open', 'closed'], default='auto')
     parser.add_argument('--url')
-    parser.add_argument('--checkpoint', action='store_true', help='Record this external probe even when a recent local heartbeat exists')
+    parser.add_argument('--checkpoint', action='store_true', help='Probe availability and publish only on a status change or tunnel renewal')
     args = parser.parse_args()
     print(update(args.repo, args.mode, args.url, checkpoint=args.checkpoint))
